@@ -394,6 +394,31 @@ def execute_in_remote_kernel(
             kernel.last_used = time.monotonic()
 
 
+def _traceback_error_line(tb: str, stderr: str = "") -> str:
+    """Best error line for a failed cell — never a bare traceback frame.
+
+    A clipped or partial traceback ends mid-stack, so taking `splitlines()[-1]` yields a
+    frame such as `File "...", line 124, in run_cell` and the actual exception is lost:
+    three dead-kernel failures on 2026-11-24 logged nothing else, and with the scratch
+    dir pruned the failure was unidentifiable after the fact (DSA TAIL F4). Frame,
+    caret and source-echo lines are all indented; the exception line is not, so scan
+    backwards for the last unindented line. Fall back to the traceback tail, then the
+    stderr tail, so the payload always carries something actionable.
+    """
+    lines = [ln for ln in (tb or "").splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        if ln[:1] in (" ", "\t"):
+            continue  # frame / caret / source echo
+        if ln.startswith("Traceback (most recent call last)"):
+            continue
+        return ln.strip()[:300]
+    tail = " ".join(ln.strip() for ln in lines)[-300:].strip()
+    if tail:
+        return tail
+    err_lines = [ln.strip() for ln in (stderr or "").splitlines() if ln.strip()]
+    return err_lines[-1][:300] if err_lines else "Cell raised an exception."
+
+
 def _run_attached_cell(kernel: RemoteKernel, key: tuple, code: str, *, env, task_env_id: str,
                        sandbox_tools: frozenset, timeout: int, max_tool_calls: int,
                        reused: bool, state_reset: bool, state_lost: bool,
@@ -463,7 +488,7 @@ def _run_attached_cell(kernel: RemoteKernel, key: tuple, code: str, *, env, task
             "The previous remote kernel was gone (transport drop, container "
             "restart, or idle self-exit); state from earlier calls was lost and a fresh kernel was started."))
     if cell_status == "error" and result["traceback"]:
-        result["error"] = result["traceback"].strip().splitlines()[-1]
+        result["error"] = _traceback_error_line(result["traceback"], result.get("stderr") or "")
     stale_warning = stale_modules_warning(cell_payload)
     if stale_warning:
         kernel_info["warning"] = stale_warning  # the caller rebuilds the result but keeps `kernel`

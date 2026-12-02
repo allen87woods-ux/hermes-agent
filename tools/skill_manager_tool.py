@@ -128,6 +128,15 @@ def _validate_name(name: str) -> Optional[str]:
         name, "Skill name", f"Invalid skill name '{name}'. {_NAME_RULE} Must start with a letter or digit.")
 
 
+def _normalize_skill_name(name: str) -> str:
+    """Reduce a qualified skill reference to its bare name. skill_view resolves
+    ``category:name``, ``bundle:category:name`` and ``category/name``; skill_manage wants the
+    bare dir name, so strip any ``:``- or ``/``-delimited prefix (2026-12-01 DSA TAIL F4 — a
+    patch on ``devops:pearl-mining`` was refused 'Invalid skill name' because ``:`` fails the
+    name regex)."""
+    return name.rsplit(":", 1)[-1].rsplit("/", 1)[-1].strip()
+
+
 def _validate_category(category: Optional[str]) -> Optional[str]:
     if category is None or (isinstance(category, str) and not category.strip()):
         return None
@@ -821,9 +830,13 @@ def skill_manage(
         return gate_result
     if (shape_err := _op_shape_error(action, args)) is not None:
         return tool_error(shape_err, success=False)
-    # Validate before the lock is keyed on the name, so a rejected name never touches .locks/
-    # (create takes a bare name; the other actions also accept ``category/name``).
-    if (name_err := _validate_name(name if action == "create" or not name else Path(name).name)) is not None:
+    # Normalize a qualified reference (`devops:pearl-mining`, `bundle:name`, `category/name`) to
+    # the bare name before validating AND before the lock/action key off it: `_find_skill`
+    # resolves the bare form, but a `:` form fails VALID_NAME_RE and a `category/` form leaks
+    # into the lock path. create takes a bare name (category is a separate arg).
+    if action != "create" and name:
+        name = _normalize_skill_name(name)
+    if (name_err := _validate_name(name)) is not None:
         return json.dumps(_err(name_err), ensure_ascii=False)
     # A mutation is read-modify-write even when its action eventually delegates
     # to a helper: guards, ledger capture, patch matching, validation, rollback,

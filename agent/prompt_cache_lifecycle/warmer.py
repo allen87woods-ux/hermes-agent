@@ -547,8 +547,14 @@ class PromptCacheWarmer:
         """Why ``run`` no longer replays the live prefix, or None. Caller holds ``self._lock``."""
         from agent.prompt_cache_clock import context_witness
 
-        if not run.is_current() or context_witness(self.agent) != run.witness:
-            return "conversation context changed"
+        try:
+            if not run.is_current() or context_witness(self.agent) != run.witness:
+                return "conversation context changed"
+        except RuntimeError:
+            # Persistence is closed by the time the warmer thread reads the witness
+            # (12-03, 3rd occurrence): context_witness -> agent_interface raises
+            # RuntimeError and would kill the warmer thread. Treat the run as stale.
+            return "persistence closed"
         return None
 
     def _tool_running(self) -> bool:

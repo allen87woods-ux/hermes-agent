@@ -465,10 +465,10 @@ class GatewayBusySessionMixin:
         session_store = getattr(self, "session_store", None)
         if not session_key or session_store is None:
             return False
-        def _assume_active(what: str, ident) -> bool:
+        def _assume_active(what: str, ident, exc: Exception) -> bool:
             logger.warning(
                 "Compression in-flight check failed while reading %s %s; treating compression as "
-                "active to avoid interrupting a possible parent-session rotation", what, ident, exc_info=True,
+                "active to avoid interrupting a possible parent-session rotation", what, ident, exc_info=exc,
             )
             return True
 
@@ -478,8 +478,8 @@ class GatewayBusySessionMixin:
             )
         except (AttributeError, TypeError):
             return False
-        except Exception:
-            return _assume_active("session", session_key)
+        except Exception as exc:  # health: allow BLE001 -- fail-safe boundary: any read error means assume compression active; _assume_active logs the traceback
+            return _assume_active("session", session_key, exc)
         store = getattr(self, "persistence", None)
         if not session_id or store is None:
             return False
@@ -491,8 +491,8 @@ class GatewayBusySessionMixin:
             return isinstance(holder, str) and bool(holder)
         except (AttributeError, TypeError):
             return False
-        except Exception:
-            return _assume_active("lock holder for session", session_id)
+        except Exception as exc:  # health: allow BLE001 -- fail-safe boundary: any read error means assume compression active; _assume_active logs the traceback
+            return _assume_active("lock holder for session", session_id, exc)
 
     @staticmethod
     def _lookup_session_id_under_store_lock(session_store, session_key: str):
@@ -685,7 +685,7 @@ class GatewayBusySessionMixin:
         # not queue behind a turn that can't start until it resolves (auto-deny deadlock). Gated on
         # has_blocking_approval so a conversational "yes" never fires a command.
         try:
-            from tools.approval import has_blocking_approval
+            from approval.gate import has_blocking_approval
             # --- Approval response routing (#46866) --- When the agent is blocked waiting for a
             # dangerous-command approval, plain-text responses like "yes" or "approve" must be routed to the
             # approval handler instead of being steered/queued/interrupted. Slash forms (/approve, /deny)
@@ -1693,7 +1693,7 @@ class GatewayBusySessionMixin:
         """Ask the user to confirm a slash command; ``handler(choice)`` runs on "once"/"always"/
         "cancel" and its return is sent as a message. Returns None if buttons rendered, else the
         text-fallback message (which IS the ack)."""
-        from tools import slash_confirm as _slash_confirm_mod
+        from approval import slash_confirm as _slash_confirm_mod
         source = event.source
         session_key = self._session_key_for_source(source)
         # object.__new__ test runners lack the counter; fall back to a local one.
@@ -1705,7 +1705,7 @@ class GatewayBusySessionMixin:
 
         # Register FIRST so a fast button click cannot race the send_slash_confirm return. The
         # command runs outside any turn: its sender is the requester, never a bound turn's actor.
-        from tools.approval_context import prompt_authority
+        from approval.context import prompt_authority
         actor = event if event.user_id is not None else source  # as session_context binds it
         _slash_confirm_mod.register(session_key, confirm_id, command, handler, authority=prompt_authority(
             str(event.sender_id() or ""), str(actor.user_name or ""), str(getattr(source, "chat_type", None) or "")))

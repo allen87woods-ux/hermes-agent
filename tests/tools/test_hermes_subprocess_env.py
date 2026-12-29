@@ -184,6 +184,11 @@ def test_launch_profile_gateway_restart_keeps_the_dashboard_login_name(tmp_path)
     assert restart["HERMES_DASHBOARD_BASIC_AUTH_USERNAME"] == "admin"
     assert "HERMES_DASHBOARD_BASIC_AUTH_USERNAME" not in other
 
+    def test_tier1_covers_webui_auth_secrets(self):
+        """The web-UI login password and passkey are the agent's own service credentials:
+        no terminal child needs them, and both are live login material."""
+        assert {"HERMES_WEBUI_PASSWORD", "HERMES_WEBUI_PASSKEY"} <= _ALWAYS_STRIP_KEYS
+
 
 class TestBrowserPassthroughPattern:
     def test_browser_keys_recoverable_after_strip(self):

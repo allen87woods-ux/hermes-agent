@@ -427,3 +427,22 @@ def test_a_refresh_moves_the_clock_and_the_next_one_is_due_from_its_new_deadline
     assert warmer._run.next_warm_at == pytest.approx(after.guaranteed_until - 50, rel=0, abs=0.5)
     (row,) = booked
     assert row["task"] == "cache_warm" and json.loads(row["prompt_cache_clock"])["read_tokens"] == 119_997
+
+
+def test_stale_reason_returns_persistence_closed_on_runtime_error(monkeypatch):
+    """A closed persistence store makes context_witness raise RuntimeError inside
+    _stale_reason; the guard must stop the run, not kill the warmer thread (12-03)."""
+    from agent.prompt_cache_lifecycle.warmer import _Run
+
+    warmer = pcw.PromptCacheWarmer(_agent())
+    run = _Run(
+        api_kwargs={}, client=_Client(), model="m",
+        cached_tokens=0, uncached_tokens=0, ttl_s=5.0, deadline_at=0.0,
+        is_current=lambda: True, witness=("w",),
+    )
+
+    def _boom(_agent):
+        raise RuntimeError("persistence closed")
+
+    monkeypatch.setattr("agent.prompt_cache_clock.context_witness", _boom)
+    assert warmer._stale_reason(run) == "persistence closed"
